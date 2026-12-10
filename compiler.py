@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 
 from engine import DECISIONS, OPS, REASONS
+from parser import parse_outcome, parse_rule
 
 REFERENCE = (Path(__file__).parent / "rule_reference.txt").read_text(encoding="utf-8")
 
@@ -269,6 +270,20 @@ if STATIC_CACHE_FILE.exists():
 
 
 async def _compile_text(text: str):
+    # 1) deterministic parser: used only when every word of the rule is recognised (no API call)
+    try:
+        parsed = parse_rule(text)
+    except Exception:  # noqa: BLE001
+        parsed = None
+    if parsed is not None:
+        compiled = validate_compiled(parsed)
+        _cache[text] = compiled
+        return compiled
+    # 2) LLM, with the outcome cross-checked against the fixed outcome words
+    try:
+        outcome = parse_outcome(text)
+    except Exception:  # noqa: BLE001
+        outcome = None
     loop = asyncio.get_running_loop()
     deadline = loop.time() + float(os.environ.get("COMPILE_BUDGET_S", "6.5"))
     tried, last = [], None
@@ -289,6 +304,8 @@ async def _compile_text(text: str):
             async with _SEM:
                 raw = await asyncio.wait_for(_call_llm(text, left, slot), timeout=left)
             compiled = validate_compiled(_extract_json(raw))
+            if outcome is not None:
+                compiled.update(outcome)   # decision/reason/freeze/stop words are fixed by §1.7
             _cache[text] = compiled
             return compiled
         except (httpx.HTTPError, asyncio.TimeoutError) as e:

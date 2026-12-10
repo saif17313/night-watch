@@ -16,7 +16,9 @@ POST /decide
   -> ordered commit: process_event() runs strictly in seq order
        money in -> frozen -> funds -> rule engine -> hold capacity -> freeze -> apply & store
   -> rule engine: compiled rules sorted by (priority, id); strict-typed operators; facts of every enabled rule
-  -> compiler: English rule text -> JSON rule via LLM, validated, cached by exact text,
+  -> compiler: 1) deterministic parser - used only when every word of the rule is recognised;
+               2) otherwise LLM (multi-key failover), outcome words cross-checked by the parser;
+     validated, cached by exact text,
      compiled in parallel and started speculatively the moment a RULES_UPDATE arrives
 ```
 
@@ -25,6 +27,7 @@ POST /decide
 | `main.py` | HTTP layer, validation, sessions, sequencer (ordering / duplicates / gaps), ledger and decision pipeline |
 | `features.py` | The keyword table as data: every `f.*` feature is one `Spec` row computed by one generic function; built-in facts |
 | `engine.py` | Condition evaluation (`all/any/not`, `eq … is_missing`) and ruleset evaluation |
+| `parser.py` | Deterministic parser: flat AND rules built from known phrases (amount, SIM swap / device change / reset minutes, new payee, failed logins, outgoing payment count) and the fixed outcome words; anything else goes to the LLM |
 | `compiler.py` | LLM rule compiler: strict validation, text cache, in-flight de-duplication, multi-key failover |
 | `rule_reference.txt` | Rule language conventions and keyword table given to the compiler as reference |
 | `compiled_cache.json` | The compiled Night 0 rules published in Rule Language §1.7 |
