@@ -151,7 +151,7 @@ def _messages(text):
     return msgs
 
 
-DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-4.1", "gemini": "gemini-2.5-flash"}
+DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-4.1", "gemini": "gemini-3.5-flash"}
 
 
 class Slot:
@@ -233,7 +233,8 @@ async def _call_llm(text: str, timeout: float, slot: "Slot") -> str:
             f"https://generativelanguage.googleapis.com/v1beta/models/{slot.model}:generateContent",
             timeout=timeout, headers={"x-goog-api-key": slot.key},
             json={"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
-                  "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}})
+                  "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
+                                       "thinkingConfig": {"thinkingBudget": 0}}})
         r.raise_for_status()
         return r.json()["candidates"][0]["content"]["parts"][0]["text"]
     raise CompileError("unknown provider")
@@ -301,8 +302,9 @@ async def _compile_text(text: str):
                 break
         tried.append(slot)
         try:
+            per_call = min(left, float(os.environ.get("LLM_CALL_TIMEOUT_S", "4.0")))
             async with _SEM:
-                raw = await asyncio.wait_for(_call_llm(text, left, slot), timeout=left)
+                raw = await asyncio.wait_for(_call_llm(text, per_call, slot), timeout=per_call)
             compiled = validate_compiled(_extract_json(raw))
             if outcome is not None:
                 compiled.update(outcome)   # decision/reason/freeze/stop words are fixed by §1.7
