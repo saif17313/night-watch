@@ -111,7 +111,7 @@ def leaf(clause: str):
     return None
 
 
-BAIL_WORDS = re.compile(r"\b(either|both|neither|any one|all of|not the case|things|none of|one of|contains|"
+BAIL_WORDS = re.compile(r"\b(both|neither|any one|all of|not the case|none of|one of|contains|"
                         r"missing|null|equal|other than|string|number|list|true|false|unless|nor)\b", re.I)
 
 
@@ -121,7 +121,15 @@ def parse_rule(text: str):
     if out is None:
         return None
     t = re.sub(r"\s+", " ", text.strip())
-    if BAIL_WORDS.search(t):
+    t = re.sub(r"\bon top of (?:both of those|all of those|that|those)\b,? ?", "", t, flags=re.I)
+    m_n = re.search(r"\bwhen (two|three|four|five|\d+) things (?:come together|all hold|are true|happen)\s*:\s*", t, re.I)
+    expected_n = None
+    if m_n:
+        words = {"two": 2, "three": 3, "four": 4, "five": 5}
+        w = m_n.group(1).lower()
+        expected_n = words.get(w) or int(w)
+        t = t[:m_n.start()] + "when " + t[m_n.end():]
+    if BAIL_WORDS.search(t) or re.search(r"\bthings\b", t, re.I):
         return None
     # form A: "If <cond>, [then] <outcome ...>"
     m = re.match(r"^(?:if|when) (.+?),? (?:then )?((?:approve|hold|decline) it\b.*)$", t, re.I)
@@ -144,13 +152,28 @@ def parse_rule(text: str):
     # flat AND of clauses; protect the payment-kind parentheses before splitting
     body = re.sub(r"\([^)]*\)", lambda x: x.group(0).replace(",", "§").replace(" or ", " ¤ "), cond_txt)
     body = re.sub(r"\bor (more|less)\b", r"¤\1", body, flags=re.I)
-    if re.search(r"\bor\b", body, re.I):
+    restore = lambda x: x.replace("§", ",").replace(" ¤ ", " or ").replace("¤", "or ")  # noqa: E731
+    parts = [p for p in re.split(r",? and (?:also )?|, ", body) if p.strip()]
+    if expected_n is not None and len(parts) != expected_n:
         return None
-    parts = [p.replace("§", ",").replace(" ¤ ", " or ").replace("¤", "or ") for p in
-             re.split(r",? and (?:also )?|, ", body) if p.strip()]
     leaves = []
     for p in parts:
-        lf = leaf(p)
+        p = p.strip()
+        if re.match(r"^either ", p, re.I):
+            alts = re.split(r"\s+or\s+", p[7:])
+            if len(alts) < 2:
+                return None
+            sub = []
+            for a in alts:
+                lf = leaf(restore(a))
+                if lf is None:
+                    return None
+                sub.append(lf)
+            leaves.append({"any": sub})
+            continue
+        if re.search(r"\bor\b", p, re.I):
+            return None
+        lf = leaf(restore(p))
         if lf is None:
             return None
         leaves.append(lf)
